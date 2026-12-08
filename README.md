@@ -1,0 +1,67 @@
+# Lumen
+
+A full-featured, fast, streaming Gemini LLM terminal chatbot — built with the official `google-genai` SDK, `rich`, and `prompt_toolkit`.
+
+## Features
+
+- **Real-time Streaming & Markdown Rendering**: Smooth live terminal streaming with syntax-highlighted code blocks, tables, lists, and clean formatting (`--raw` / `/raw` available for plain text).
+- **Live Web Search Grounding (Optional)**: Toggle Gemini's built-in Google Search tool (`/web on` / `--web`, requires search-grounding quota) to get up-to-date answers with clickable source citations.
+- **Adjustable Reasoning (`ThinkingConfig`)**: Control thinking budget (`/think off|low|medium|high|auto`) and optionally inspect Gemini's reasoning trace (`/thoughts on`).
+- **Model Switching**: Switch between `flash`, `pro`, `flash-lite`, or any live model from `/models` mid-conversation without losing context.
+- **Multimodal & Local File Attachments**: Attach code, logs, Markdown, CSV, JSON, PDFs, images, or audio via `/attach <path>`, `@path/to/file` inline in any message, or `-f <path>` from CLI.
+- **Persona Modes & Custom System Prompts**: Switch between `general`, `coder`, `teacher`, `writer`, and `concise`, or set your own with `/system`.
+- **Session Persistence & Export**: Auto-saved sessions in `sessions/`, `/save`, `/load`, `/sessions`, `/new`, `/undo`, `/retry`, `/copy`, `/copy code`, and `/export chat.md`.
+- **One-Shot & Pipe Mode**: Ask quick questions directly from PowerShell or pipe logs/files into it.
+
+## Quick Start
+
+1. **Install dependencies** (if not already installed):
+   ```powershell
+   pip install -r requirements.txt
+   ```
+
+2. **Run the chatbot**:
+   ```powershell
+   python main.py
+   ```
+   Or using the Windows launchers:
+   ```powershell
+   .\chat.ps1
+   ```
+   On first launch, if `GEMINI_API_KEY` is not set in `.env` or your environment, the chatbot will guide you through pasting and saving your key from [Google AI Studio](https://aistudio.google.com/apikey).
+
+## CLI Usage
+
+```powershell
+# Interactive chat (resumes 'default' session)
+python main.py
+
+# Start a fresh named session in coder mode with Pro model
+python main.py -s my-project --new --mode coder -m pro
+
+# One-shot question
+python main.py "Explain Python asyncio event loops concisely"
+
+# Analyze a file or piped output
+python main.py -f main.py "Review this entry point for edge cases"
+Get-Content app.log | python main.py "Summarize the root cause of errors"
+```
+
+## Key Interactive Commands
+
+| Command | Action |
+|---|---|
+| `/help` | Show all commands and shortcuts |
+| `/model <name>` | Switch model (`flash`, `pro`, `flash-lite`, or full ID) |
+| `/models` | List all available Gemini models from the API |
+| `/web [on\|off]` | Toggle Google Search grounding |
+| `/think <level>` | Set thinking budget (`off`, `low`, `medium`, `high`, `auto`) |
+| `/thoughts [on\|off]` | Show or hide reasoning trace |
+| `/mode <name>` | Switch persona (`general`, `coder`, `teacher`, `writer`, `concise`) |
+| `/attach <path>` | Stage a file (or mention `@path` inline in any prompt) |
+| `/copy [code]` | Copy last answer or last code block to clipboard |
+| `/retry` / `/undo` | Regenerate or undo the last exchange |
+| `/save` / `/load` / `/sessions` | Manage saved conversations |
+| `/export [file.md]` | Export chat to Markdown |
+| `/multiline` | Multi-line input mode (or use `Esc+Enter` or `""" ... """`) |
+| `/exit` | Save and exit |

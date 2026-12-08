@@ -1,0 +1,291 @@
+"""Unit and integration tests for Gemini Terminal Chatbot."""
+
+from __future__ import annotations
+
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from gemini_chat.attachments import load_attachment
+from gemini_chat.client import GeminiAPIError, GeminiChatClient, StreamResult, format_api_error
+from gemini_chat.commands import extract_inline_attachments, handle_command
+from gemini_chat.config import ChatConfig
+from gemini_chat.session import ChatSession, SourceCitation, TokenUsage
+from gemini_chat.ui import TerminalUI
+
+
+class TestConfigAndSession(unittest.TestCase):
+    def test_model_alias_resolution(self) -> None:
+        cfg = ChatConfig()
+        self.assertEqual(cfg.resolve_model_name("flash"), "gemini-3.6-flash")
+        self.assertEqual(cfg.resolve_model_name("flash-lite"), "gemini-3.5-flash-lite")
+        self.assertEqual(cfg.resolve_model_name("gemini-3.5-flash"), "gemini-3.5-flash")
+
+    def test_session_save_load_export_and_code_extraction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sessions_dir = Path(tmp) / "sessions"
+            session = ChatSession(name="work session!", sessions_dir=sessions_dir)
+            self.assertEqual(session.name, "work-session")
+
+            session.add_user_message("Write hello world in Python", attachments=["notes.txt"])
+            session.add_model_message(
+                "Here you go:\n\n```python\nprint('hello')\n```\nDone.",
+                model="gemini-2.5-flash",
+                sources=[SourceCitation(title="Python Docs", url="https://docs.python.org")],
+                usage=TokenUsage(input_tokens=10, output_tokens=20, total_tokens=30),
+            )
+
+            self.assertEqual(session.last_code_block(), "print('hello')")
+            saved_path = session.save(metadata={"model": "gemini-2.5-flash", "mode": "coder"})
+            self.assertTrue(saved_path.exists())
+
+            loaded = ChatSession.load("work-session", sessions_dir=sessions_dir)
+            self.assertEqual(len(loaded.messages), 2)
+            self.assertEqual(loaded.total_usage.total_tokens, 30)
+            self.assertEqual(loaded.messages[1].sources[0].url, "https://docs.python.org")
+
+            listed = ChatSession.list_sessions(sessions_dir=sessions_dir)
+            self.assertEqual(len(listed), 1)
+            self.assertEqual(listed[0]["name"], "work-session")
+
+            md_path = Path(tmp) / "export.md"
+            loaded.export_markdown(md_path)
+            md_content = md_path.read_text(encoding="utf-8")
+            self.assertIn("Python Docs", md_content)
+            self.assertIn("print('hello')", md_content)
+
+            last_user, last_model = loaded.pop_last_turn()
+            self.assertIsNotNone(last_user)
+            self.assertIsNotNone(last_model)
+            self.assertEqual(len(loaded.messages), 0)
+            self.assertEqual(loaded.total_usage.total_tokens, 0)
+
+            self.assertTrue(ChatSession.delete_session("work-session", sessions_dir=sessions_dir))
+            self.assertFalse(saved_path.exists())
+
+
+class TestAttachments(unittest.TestCase):
+    def test_load_text_and_binary_attachments_and_inline_parsing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            py_file = Path(tmp) / "sample.py"
+            py_file.write_text("x = 42\n", encoding="utf-8")
+
+            img_file = Path(tmp) / "shot.png"
+            img_file.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00")
+
+            item_text = load_attachment(py_file)
+            self.assertFalse(item_text.is_binary)
+            self.assertIn("x = 42", item_text.text_content or "")
+
+            item_img = load_attachment(img_file)
+            self.assertTrue(item_img.is_binary)
+            self.assertEqual(item_img.mime_type, "image/png")
+
+            prompt = f'Please inspect @"{py_file}" and contact user@example.com'
+            cleaned, combined, warnings = extract_inline_attachments(prompt, [])
+            self.assertEqual(warnings, [])
+            self.assertEqual(len(combined), 1)
+            self.assertIn("[attached file: sample.py]", cleaned)
+            self.assertIn("user@example.com", cleaned)
+
+
+class FakeChat:
+    def __init__(self, chunks: list[object], fail_thinking_once: bool = False) -> None:
+        self._chunks = chunks
+        self._fail_thinking_once = fail_thinking_once
+
+    def send_message_stream(self, parts: object) -> list[object]:
+        if self._fail_thinking_once:
+            raise RuntimeError("Invalid thinking_budget for this model")
+        return self._chunks
+
+
+class FakeClient:
+    def __init__(self, chunks: list[object], fail_first_thinking: bool = False) -> None:
+        self.chunks = chunks
+        self.fail_first_thinking = fail_first_thinking
+        self.calls: list[dict[str, object]] = []
+        self.models = MagicMock()
+        self.models.list.return_value = [
+            SimpleNamespace(
+                name="models/gemini-2.5-flash",
+                display_name="Gemini 2.5 Flash",
+                description="Fast model",
+                supported_actions=["generateContent"],
+            )
+        ]
+
+        outer = self
+
+        class _Chats:
+            def create(self, **kwargs: object) -> FakeChat:
+                outer.calls.append(kwargs)
+                should_fail = outer.fail_first_thinking and len(outer.calls) == 1
+                return FakeChat(outer.chunks, fail_thinking_once=should_fail)
+
+        self.chats = _Chats()
+
+
+class TestGeminiClientAndCommands(unittest.TestCase):
+    def test_streaming_thoughts_grounding_and_usage(self) -> None:
+        chunk1 = SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(
+                        parts=[
+                            SimpleNamespace(text="Checking facts...", thought=True),
+                            SimpleNamespace(text="Hello ", thought=False),
+                        ]
+                    ),
+                    grounding_metadata=None,
+                )
+            ],
+            text=None,
+            usage_metadata=None,
+        )
+        chunk2 = SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(
+                        parts=[SimpleNamespace(text="world!", thought=False)]
+                    ),
+                    grounding_metadata=SimpleNamespace(
+                        web_search_queries=["hello world"],
+                        grounding_chunks=[
+                            SimpleNamespace(
+                                web=SimpleNamespace(title="Example", uri="https://example.com")
+                            )
+                        ],
+                    ),
+                )
+            ],
+            text=None,
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=12,
+                candidates_token_count=8,
+                thoughts_token_count=5,
+                total_token_count=25,
+            ),
+        )
+
+        fake_sdk = FakeClient([chunk1, chunk2])
+        client = GeminiChatClient(api_key="test-key", client_factory=lambda _: fake_sdk)
+        cfg = ChatConfig(web_search=True, thinking="low", show_thoughts=True)
+
+        events = list(
+            client.stream_turn(
+                prompt="Hi",
+                history_messages=[],
+                config=cfg,
+            )
+        )
+        kinds = [e.kind for e in events]
+        self.assertEqual(kinds, ["thought", "text", "text", "done"])
+        done = events[-1].result
+        self.assertIsInstance(done, StreamResult)
+        assert done is not None
+        self.assertEqual(done.text, "Hello world!")
+        self.assertEqual(done.thoughts, "Checking facts...")
+        self.assertEqual(len(done.sources), 1)
+        self.assertEqual(done.sources[0].url, "https://example.com")
+        self.assertEqual(done.search_queries, ["hello world"])
+        self.assertEqual(done.usage.total_tokens, 25)
+
+    def test_thinking_config_fallback_retries_without_thinking(self) -> None:
+        chunk = SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(parts=[SimpleNamespace(text="OK", thought=False)]),
+                    grounding_metadata=None,
+                )
+            ],
+            text="OK",
+            usage_metadata=None,
+        )
+        fake_sdk = FakeClient([chunk], fail_first_thinking=True)
+        client = GeminiChatClient(api_key="test-key", client_factory=lambda _: fake_sdk)
+        cfg = ChatConfig(thinking="medium")
+
+        events = list(client.stream_turn(prompt="Test", history_messages=[], config=cfg))
+        self.assertEqual(len(fake_sdk.calls), 2)
+        self.assertEqual(events[-1].result.text, "OK")  # type: ignore[union-attr]
+
+    def test_error_formatting(self) -> None:
+        self.assertIn("Invalid or unauthorized", format_api_error(RuntimeError("403 API_KEY_INVALID")))
+        self.assertIn("Rate limit", format_api_error(RuntimeError("429 RESOURCE_EXHAUSTED")))
+
+    def test_slash_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ui = TerminalUI(history_file=Path(tmp) / ".history")
+            ui.console = MagicMock()
+            cfg = ChatConfig()
+            session = ChatSession(name="default", sessions_dir=Path(tmp) / "sessions")
+            fake_sdk = FakeClient([])
+            client = GeminiChatClient(api_key="test-key", client_factory=lambda _: fake_sdk)
+            attachments = []
+
+            handle_command("/model flash-lite", config=cfg, session=session, client=client, ui=ui, attachments=attachments)
+            self.assertEqual(cfg.model, "gemini-3.5-flash-lite")
+
+            handle_command("/web off", config=cfg, session=session, client=client, ui=ui, attachments=attachments)
+            self.assertFalse(cfg.web_search)
+
+            handle_command("/mode coder", config=cfg, session=session, client=client, ui=ui, attachments=attachments)
+            self.assertEqual(cfg.mode, "coder")
+
+            handle_command("/think high", config=cfg, session=session, client=client, ui=ui, attachments=attachments)
+            self.assertEqual(cfg.thinking, "high")
+
+            session.add_user_message("Q1")
+            session.add_model_message("A1")
+            res_retry = handle_command("/retry", config=cfg, session=session, client=client, ui=ui, attachments=attachments)
+            self.assertEqual(res_retry.action, "retry")
+            self.assertEqual(res_retry.prompt_text, "Q1")
+            self.assertEqual(len(session.messages), 0)
+
+            res_exit = handle_command("/exit", config=cfg, session=session, client=client, ui=ui, attachments=attachments)
+            self.assertEqual(res_exit.action, "exit")
+
+    def test_oneshot_run_app_with_mocked_client(self) -> None:
+        chunk = SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    content=SimpleNamespace(parts=[SimpleNamespace(text="42", thought=False)]),
+                    grounding_metadata=None,
+                )
+            ],
+            text="42",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=5,
+                candidates_token_count=2,
+                thoughts_token_count=0,
+                total_token_count=7,
+            ),
+        )
+        fake_sdk = FakeClient([chunk])
+
+        with (
+            patch("gemini_chat.app.load_api_key", return_value="test-key"),
+            patch(
+                "gemini_chat.app.GeminiChatClient",
+                side_effect=lambda api_key=None, client_factory=None: GeminiChatClient(
+                    api_key=api_key or "test-key",
+                    client_factory=lambda _: fake_sdk,
+                ),
+            ),
+            patch("sys.stdin", new=io.StringIO("")),
+            patch("sys.stdout", new=io.StringIO()) as fake_out,
+        ):
+            from gemini_chat.app import run_app
+
+            code = run_app(["--no-web", "--raw", "What is the answer?"])
+            self.assertEqual(code, 0)
+            self.assertIn("42", fake_out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
