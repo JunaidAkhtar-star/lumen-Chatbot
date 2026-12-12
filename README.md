@@ -31,6 +31,16 @@ A full-featured, streaming terminal chatbot for Gemini or local Ollama models, b
    ```
    On first interactive launch, choose Gemini or Ollama. Gemini will guide you through setting up a key from [Google AI Studio](https://aistudio.google.com/apikey); Ollama uses models installed locally.
 
+### Run the browser interface
+
+The local website gives you a chat workspace in your browser while keeping model calls and saved sessions on your computer:
+
+```powershell
+python web.py
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Choose Gemini or Ollama in the model bar; Gemini uses `GEMINI_API_KEY` from `.env`, and Ollama must be installed and running locally. The server binds to localhost only by default; it is not configured for public internet hosting.
+
 ### Use Ollama
 
 Install and start [Ollama](https://ollama.com/download), then pull a model:

@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from gemini_chat.client import StreamEvent, StreamResult
+from gemini_chat.config import DEFAULT_MODEL
+from gemini_chat.session import ChatSession, SourceCitation, TokenUsage
+from gemini_chat.web_app import ChatRequest, UploadedFile, _decode_attachments, chat
+
+
+class FakeProvider:
+    def stream_turn(self, **kwargs: object):
+        yield StreamEvent(kind="text", delta="Hello from web.")
+        yield StreamEvent(
+            kind="done",
+            result=StreamResult(
+                text="Hello from web.",
+                sources=[SourceCitation(title="Example", url="https://example.com")],
+                usage=TokenUsage(input_tokens=2, output_tokens=4, total_tokens=6),
+            ),
+        )
+
+
+class TestWebApp(unittest.TestCase):
+    def test_chat_endpoint_streams_and_persists_turn(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sessions_dir = Path(tmp)
+            session = ChatSession("web-test", sessions_dir=sessions_dir)
+            session.save()
+            body = ChatRequest(
+                session="web-test",
+                prompt="Say hello",
+                provider="gemini",
+                model=DEFAULT_MODEL,
+            )
+            with (
+                patch("gemini_chat.web_app.SESSIONS_DIR", sessions_dir),
+                patch("gemini_chat.web_app._client", return_value=FakeProvider()),
+            ):
+                response = chat(body)
+                chunks = asyncio.run(self._collect(response.body_iterator))
+                saved = ChatSession.load("web-test", sessions_dir=sessions_dir)
+
+            stream = "".join(chunks)
+            self.assertIn('event: delta\ndata: {"text": "Hello from web."}', stream)
+            self.assertIn('"url": "https://example.com"', stream)
+            self.assertEqual(len(saved.messages), 2)
+            self.assertEqual(saved.messages[1].text, "Hello from web.")
+            self.assertEqual(saved.metadata["provider"], "gemini")
+
+    def test_web_upload_strips_paths_and_decodes_text(self) -> None:
+        upload = UploadedFile(
+            name="../../notes.txt",
+            mime_type="text/plain",
+            data_base64=base64.b64encode(b"hello").decode("ascii"),
+        )
+
+        [attachment] = _decode_attachments([upload], provider="ollama")
+
+        self.assertEqual(attachment.display_name, "notes.txt")
+        self.assertEqual(attachment.text_content, "hello")
+        self.assertFalse(attachment.is_binary)
+
+    def test_ollama_rejects_non_image_binary_uploads(self) -> None:
+        upload = UploadedFile(
+            name="notes.pdf",
+            mime_type="application/pdf",
+            data_base64=base64.b64encode(b"%PDF-1.0").decode("ascii"),
+        )
+
+        with self.assertRaisesRegex(Exception, "Ollama accepts image and text"):
+            _decode_attachments([upload], provider="ollama")
+
+    @staticmethod
+    async def _collect(iterator):
+        return [chunk async for chunk in iterator]
+
+
+if __name__ == "__main__":
+    unittest.main()

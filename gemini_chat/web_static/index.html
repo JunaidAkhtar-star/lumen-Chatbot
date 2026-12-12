@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#111318">
+    <title>Lumen — AI Chat</title>
+    <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/assets/styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="brand-row">
+          <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+          <span class="brand-name">lumen<span class="brand-dot">.</span></span>
+          <button class="icon-button mobile-close" id="closeSidebar" aria-label="Close menu">×</button>
+        </div>
+        <button class="new-chat-button" id="newChat"><span class="plus">+</span> New conversation <kbd>⌘ K</kbd></button>
+
+        <div class="sidebar-section">
+          <div class="section-label"><span>YOUR CHATS</span><button class="tiny-button" id="refreshSessions" title="Refresh chats">↻</button></div>
+          <div class="session-list" id="sessionList"></div>
+          <div class="empty-sessions" id="emptySessions">Your conversations will appear here.</div>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="local-status"><span class="status-pulse"></span><span id="connectionLabel">Checking local setup…</span></div>
+          <div class="privacy-note"><span aria-hidden="true">⌂</span> Your chats stay on this computer</div>
+          <a class="sidebar-help" href="https://github.com/JunaidAkhtar-star/lumen-Chatbot" target="_blank" rel="noreferrer">About Lumen <span>↗</span></a>
+        </div>
+      </aside>
+
+      <main class="main-panel">
+        <header class="topbar">
+          <button class="icon-button menu-button" id="openSidebar" aria-label="Open menu">☰</button>
+          <div class="crumb"><span class="crumb-muted">Workspace</span><span class="crumb-sep">/</span><strong id="chatTitle">New conversation</strong></div>
+          <div class="topbar-right">
+            <span class="topbar-local"><span class="status-pulse"></span> Local workspace</span>
+            <button class="icon-button" id="themeToggle" aria-label="Toggle color theme" title="Toggle theme">◐</button>
+          </div>
+        </header>
+
+        <div class="workspace">
+          <section class="conversation" id="conversation" aria-live="polite">
+            <div class="welcome" id="welcome">
+              <div class="welcome-orbit"><div class="orbit-core"><span></span><span></span><span></span></div><i class="orbit-ring ring-one"></i><i class="orbit-ring ring-two"></i></div>
+              <div class="eyebrow"><span class="eyebrow-line"></span> YOUR PERSONAL AI WORKSPACE</div>
+              <h1>Good ideas start<br>with <span>a conversation.</span></h1>
+              <p class="welcome-copy">Ask, explore, create. Choose your AI below and let’s make something useful.</p>
+              <div class="suggestion-grid">
+                <button class="suggestion-card" data-prompt="Help me brainstorm a creative idea for a personal project."><span class="suggestion-icon mint">✳</span><span><b>Explore an idea</b><small>Brainstorm something new</small></span><span class="card-arrow">↗</span></button>
+                <button class="suggestion-card" data-prompt="Explain a complex topic in simple terms, with a helpful example."><span class="suggestion-icon lilac">⌘</span><span><b>Learn something</b><small>Make a tricky topic click</small></span><span class="card-arrow">↗</span></button>
+                <button class="suggestion-card" data-prompt="Help me write a clear, friendly message about: "><span class="suggestion-icon amber">✎</span><span><b>Write together</b><small>Get a first draft started</small></span><span class="card-arrow">↗</span></button>
+                <button class="suggestion-card" data-prompt="Help me solve this step by step: "><span class="suggestion-icon blue">◈</span><span><b>Solve a problem</b><small>Think through the details</small></span><span class="card-arrow">↗</span></button>
+              </div>
+            </div>
+            <div class="message-list" id="messageList"></div>
+          </section>
+
+          <section class="composer-wrap" aria-label="Message composer">
+            <div class="attachment-tray" id="attachmentTray"></div>
+            <form class="composer" id="chatForm">
+              <textarea id="promptInput" rows="1" placeholder="Message Lumen…" aria-label="Write a message"></textarea>
+              <div class="composer-bottom">
+                <div class="composer-tools">
+                  <button type="button" class="tool-button" id="attachButton" title="Attach a file"><span class="tool-plus">+</span><span>Attach</span></button>
+                  <input id="fileInput" type="file" multiple hidden>
+                  <span class="tool-divider"></span>
+                  <label class="web-toggle" title="Allow web search for up-to-date answers"><input id="webToggle" type="checkbox"><span class="toggle-track"></span><span class="web-label">Web search</span><span class="live-dot" id="webDot"></span></label>
+                </div>
+                <div class="composer-right">
+                  <span class="composer-hint">Enter to send · Shift + Enter for a new line</span>
+                  <button class="send-button" id="sendButton" type="submit" aria-label="Send message" title="Send message"><span>↑</span></button>
+                </div>
+              </div>
+            </form>
+            <div class="composer-footnote">Lumen can make mistakes. Check important information.</div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div class="settings-bar" id="settingsBar" aria-label="Chat settings">
+      <div class="setting-group provider-setting">
+        <span class="setting-icon">◉</span>
+        <label for="providerSelect">AI PROVIDER</label>
+        <select id="providerSelect" aria-label="AI provider">
+          <option value="gemini">Gemini</option>
+          <option value="ollama">Ollama · local</option>
+        </select>
+      </div>
+      <span class="settings-divider"></span>
+      <div class="setting-group model-setting">
+        <span class="setting-icon">✳</span>
+        <label for="modelSelect">MODEL</label>
+        <select id="modelSelect" aria-label="Model"></select>
+      </div>
+      <span class="settings-divider"></span>
+      <div class="setting-group persona-setting">
+        <span class="setting-icon">☷</span>
+        <label for="modeSelect">PERSONA</label>
+        <select id="modeSelect" aria-label="Assistant persona"></select>
+      </div>
+      <div class="settings-spacer"></div>
+      <span class="settings-tip"><span class="tip-sparkle">✧</span> Make it yours</span>
+    </div>
+    <div class="toast-region" id="toastRegion" aria-live="assertive"></div>
+    <script src="/assets/app.js" defer></script>
+  </body>
+</html>
