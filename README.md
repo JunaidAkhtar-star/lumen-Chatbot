@@ -29,7 +29,7 @@ A full-featured, streaming terminal chatbot for Gemini or local Ollama models, b
    ```powershell
    .\chat.ps1
    ```
-   On first launch, if `GEMINI_API_KEY` is not set in `.env` or your environment, the chatbot will guide you through pasting and saving your key from [Google AI Studio](https://aistudio.google.com/apikey).
+   On first interactive launch, choose Gemini or Ollama. Gemini will guide you through setting up a key from [Google AI Studio](https://aistudio.google.com/apikey); Ollama uses models installed locally.
 
 ### Use Ollama
 

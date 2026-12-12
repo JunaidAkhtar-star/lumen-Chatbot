@@ -288,6 +288,26 @@ class TestGeminiClientAndCommands(unittest.TestCase):
             self.assertIn("42", fake_out.getvalue())
 
 
+class TestTerminalUI(unittest.TestCase):
+    def test_first_run_provider_picker_can_select_ollama(self) -> None:
+        ui = TerminalUI()
+        ui.console = MagicMock()
+        prompt = MagicMock()
+        prompt.prompt.return_value = "2"
+
+        with patch("gemini_chat.ui.PromptSession", return_value=prompt):
+            self.assertEqual(ui.choose_provider(), "ollama")
+
+    def test_toolbar_escapes_provider_values(self) -> None:
+        ui = TerminalUI()
+        config = ChatConfig(provider="ollama", model="<local-model>")
+        session = ChatSession(name="my chat")
+
+        toolbar = ui.build_bottom_toolbar(config, session, [])
+
+        self.assertIn("&lt;local-model&gt;", toolbar.value)
+
+
 class TestOllamaClient(unittest.TestCase):
     def test_streaming_with_web_search_tool_and_citations(self) -> None:
         class FakeOllama:

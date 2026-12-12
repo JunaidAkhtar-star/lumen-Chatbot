@@ -297,9 +297,17 @@ def _read_piped_stdin() -> str:
 def run_app(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     load_dotenv(dotenv_path=ENV_FILE, override=False)
+    ui = TerminalUI()
     config = ChatConfig()
     if args.provider:
         config.provider = args.provider
+    elif (
+        not os.getenv("CHAT_PROVIDER")
+        and not load_api_key(ENV_FILE)
+        and not args.prompt
+        and sys.stdin.isatty()
+    ):
+        config.provider = ui.choose_provider()
 
     if args.model:
         config.model = (
@@ -323,7 +331,6 @@ def run_app(argv: Sequence[str] | None = None) -> int:
         config.render_markdown = False
     config.session_name = sanitize_session_name(args.session)
 
-    ui = TerminalUI()
     if config.provider not in {"gemini", "ollama"}:
         ui.error("CHAT_PROVIDER must be either 'gemini' or 'ollama'.")
         return 2

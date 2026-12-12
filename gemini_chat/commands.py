@@ -117,7 +117,7 @@ def handle_command(
         return CommandResult(action="exit")
 
     if cmd in {"/help", "/?"}:
-        ui.print_help()
+        ui.print_help(provider=config.provider)
         return CommandResult()
 
     if cmd == "/model":
