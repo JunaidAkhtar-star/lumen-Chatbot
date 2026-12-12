@@ -51,6 +51,7 @@ class ChatRequest(BaseModel):
     model: str = Field(default="", max_length=200)
     mode: str = Field(default="general", max_length=50)
     web_search: bool = False
+    auto_web_search: bool = True
     attachments: list[UploadedFile] = Field(default_factory=list, max_length=10)
 
 
@@ -251,6 +252,7 @@ def chat(body: ChatRequest) -> StreamingResponse:
         model=model,
         mode=body.mode,
         web_search=body.web_search,
+        auto_web_search=body.auto_web_search,
         auto_save=True,
     )
     history = list(session.messages)
@@ -268,6 +270,8 @@ def chat(body: ChatRequest) -> StreamingResponse:
             ):
                 if item.kind == "text":
                     yield _event("delta", {"text": item.delta})
+                elif item.kind == "status":
+                    yield _event("status", {"message": item.delta})
                 elif item.kind == "thought" and config.show_thoughts:
                     yield _event("thought", {"text": item.delta})
                 elif item.kind == "done":

@@ -301,6 +301,11 @@
       message,
       body,
       setText(value) { body.innerHTML = renderMarkdown(value); },
+      setStatus(value) {
+        label.textContent = value.toUpperCase();
+        body.innerHTML = `<span class="typing-indicator"><i></i><i></i><i></i></span> ${escapeHtml(value)}`;
+      },
+      setGenerating() { label.textContent = "LUMEN"; },
       setError(value) {
         body.className = "message-error";
         body.textContent = value;
@@ -342,7 +347,7 @@
         await loadModels(session.metadata.model);
       }
       if (session.metadata?.mode) modeSelect.value = session.metadata.mode;
-      webToggle.checked = providerSelect.value === "ollama";
+      webToggle.checked = false;
       webDot.style.opacity = webToggle.checked ? "1" : "0";
       renderSessions();
       conversation.scrollTop = conversation.scrollHeight;
@@ -437,6 +442,7 @@
       model: modelSelect.value || (providerSelect.value === "ollama" ? "llama3.2" : "gemini-3.6-flash"),
       mode: modeSelect.value || "general",
       web_search: webToggle.checked,
+      auto_web_search: providerSelect.value === "ollama",
       attachments,
     };
 
@@ -471,8 +477,11 @@
         const data = JSON.parse(dataLines.join("\n"));
         if (eventName === "delta") {
           answer += data.text || "";
+          assistant.setGenerating();
           assistant.setText(answer);
           conversation.scrollTop = conversation.scrollHeight;
+        } else if (eventName === "status") {
+          assistant.setStatus(data.message || "Working…");
         } else if (eventName === "done") {
           gotDone = true;
           assistant.setSources(data.sources || []);
@@ -514,7 +523,7 @@
       providerSelect.value = status.default_provider;
       modeSelect.replaceChildren();
       for (const mode of status.modes) addOption(modeSelect, mode.id, mode.label);
-      webToggle.checked = status.default_provider === "ollama";
+      webToggle.checked = false;
       webDot.style.opacity = webToggle.checked ? "1" : "0";
       const modelsAvailable = await loadModels(status.default_model);
       const ready = status.default_provider === "ollama"
@@ -553,7 +562,7 @@
     renderAttachments();
   });
   providerSelect.addEventListener("change", async () => {
-    webToggle.checked = providerSelect.value === "ollama";
+    webToggle.checked = false;
     webDot.style.opacity = webToggle.checked ? "1" : "0";
     const modelsAvailable = await loadModels();
     const ready = providerSelect.value === "ollama"

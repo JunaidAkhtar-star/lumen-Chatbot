@@ -6,7 +6,7 @@ A full-featured, streaming terminal chatbot for Gemini or local Ollama models, b
 
 - **Real-time Streaming & Markdown Rendering**: Smooth live terminal streaming with syntax-highlighted code blocks, tables, lists, and clean formatting (`--raw` / `/raw` available for plain text).
 - **Live Web Search Grounding (Optional)**: Toggle Gemini's built-in Google Search tool (`/web on` / `--web`, requires search-grounding quota) to get up-to-date answers with clickable source citations.
-- **Local Ollama Models**: Run supported models through a local Ollama server; Ollama mode enables web search by default for current information (`--no-web` disables it).
+- **Local Ollama Models**: Run supported models through a local Ollama server. Current/latest questions automatically trigger a bounded web search; turn on Web search to search every prompt.
 - **Adjustable Reasoning (`ThinkingConfig`)**: Control thinking budget (`/think off|low|medium|high|auto`) and optionally inspect Gemini's reasoning trace (`/thoughts on`).
 - **Model Switching**: Switch between `flash`, `pro`, `flash-lite`, or any live model from `/models` mid-conversation without losing context.
 - **Multimodal & Local File Attachments**: Attach code, logs, Markdown, CSV, JSON, PDFs, images, or audio via `/attach <path>`, `@path/to/file` inline in any message, or `-f <path>` from CLI. Ollama supports text and image attachments; Gemini supports the additional formats.
@@ -55,7 +55,7 @@ Run Lumen with the local model and web search. Choose an Ollama model that suppo
 python main.py --provider ollama --model llama3.2
 ```
 
-Local Ollama does not require an API key. Web search uses the `ddgs` package and an internet connection; it is separate from Ollama's local text generation. Search results are shown as source citations. Use `--no-web` to turn search off or `/web on|off` during an interactive session.
+Local Ollama does not require an API key. Current/latest questions trigger web search automatically; the web search toggle forces search for every prompt. Search results are shown as source citations. Ordinary prompts skip network search for faster replies. Use `--no-web` to disable search in the terminal or `/web on|off` during an interactive session. For faster CPU inference, try a smaller model such as `llama3.2:1b`; speed still depends on your computer, and the first response can take longer while the model loads. Lumen keeps the local model warm for ten minutes between turns.
 
 ## CLI Usage
 

@@ -101,6 +101,7 @@ class ChatConfig:
         default_factory=lambda: os.getenv("GEMINI_WEB_SEARCH", "false").lower()
         in {"1", "true", "yes", "on"}
     )
+    auto_web_search: bool = True
     thinking: str = field(
         default_factory=lambda: os.getenv("GEMINI_THINKING", "auto").lower()
     )

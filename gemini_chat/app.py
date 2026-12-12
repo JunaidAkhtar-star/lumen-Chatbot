@@ -321,8 +321,7 @@ def run_app(argv: Sequence[str] | None = None) -> int:
         config.mode = args.mode
     if args.web_search is not None:
         config.web_search = args.web_search
-    elif config.provider == "ollama":
-        config.web_search = True
+        config.auto_web_search = args.web_search
     if args.think:
         config.thinking = args.think
     if args.thoughts:

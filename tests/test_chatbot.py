@@ -15,7 +15,7 @@ from gemini_chat.client import GeminiAPIError, GeminiChatClient, StreamResult, f
 from gemini_chat.commands import extract_inline_attachments, handle_command
 from gemini_chat.config import ChatConfig
 from gemini_chat.ollama_client import OllamaChatClient
-from gemini_chat.session import ChatSession, SourceCitation, TokenUsage
+from gemini_chat.session import ChatMessage, ChatSession, SourceCitation, TokenUsage
 from gemini_chat.ui import TerminalUI
 
 
@@ -309,37 +309,17 @@ class TestTerminalUI(unittest.TestCase):
 
 
 class TestOllamaClient(unittest.TestCase):
-    def test_streaming_with_web_search_tool_and_citations(self) -> None:
+    def test_current_question_searches_before_single_generation(self) -> None:
         class FakeOllama:
             def __init__(self) -> None:
                 self.calls: list[dict[str, object]] = []
 
-            def list(self) -> dict[str, object]:
-                return {"models": [{"model": "llama3.2"}]}
-
             def chat(self, **kwargs: object) -> list[dict[str, object]]:
                 self.calls.append(kwargs)
-                if len(self.calls) == 1:
-                    return [
-                        {
-                            "message": {
-                                "content": "",
-                                "tool_calls": [
-                                    {
-                                        "function": {
-                                            "name": "web_search",
-                                            "arguments": {"query": "current event"},
-                                        }
-                                    }
-                                ],
-                            }
-                        }
-                    ]
                 return [
                     {
                         "message": {
                             "content": "Search-backed answer.",
-                            "tool_calls": [],
                         },
                         "prompt_eval_count": 12,
                         "eval_count": 5,
@@ -347,47 +327,113 @@ class TestOllamaClient(unittest.TestCase):
                 ]
 
         fake = FakeOllama()
-        client = OllamaChatClient(
-            model="llama3.2",
-            client_factory=lambda _: fake,
-            search_fn=lambda query: [
+        searched: list[str] = []
+
+        def fake_search(query: str) -> list[dict[str, str]]:
+            searched.append(query)
+            return [
                 {
                     "title": "News",
                     "url": "https://example.com/news",
                     "snippet": "Current information",
                 }
-            ],
+            ]
+
+        client = OllamaChatClient(
+            model="llama3.2",
+            client_factory=lambda _: fake,
+            search_fn=fake_search,
         )
-        cfg = ChatConfig(provider="ollama", model="llama3.2", web_search=True)
+        cfg = ChatConfig(provider="ollama", model="llama3.2", web_search=False)
+        prompt = "What is the latest news today?"
 
-        events = list(client.stream_turn(prompt="What is current?", history_messages=[], config=cfg))
+        events = list(client.stream_turn(prompt=prompt, history_messages=[], config=cfg))
 
-        self.assertEqual(events[-1].result.text, "Search-backed answer.")  # type: ignore[union-attr]
-        self.assertEqual(events[-1].result.search_queries, ["current event"])  # type: ignore[union-attr]
-        self.assertEqual(events[-1].result.sources[0].url, "https://example.com/news")  # type: ignore[union-attr]
-        self.assertEqual(events[-1].result.usage.total_tokens, 17)  # type: ignore[union-attr]
-        second_messages = fake.calls[1]["messages"]
-        self.assertEqual(second_messages[-1]["role"], "tool")  # type: ignore[index]
+        result = events[-1].result
+        self.assertEqual(result.text, "Search-backed answer.")  # type: ignore[union-attr]
+        self.assertEqual(result.search_queries, [prompt])  # type: ignore[union-attr]
+        self.assertEqual(result.sources[0].url, "https://example.com/news")  # type: ignore[union-attr]
+        self.assertEqual(result.usage.total_tokens, 17)  # type: ignore[union-attr]
+        self.assertEqual(searched, [prompt])
+        self.assertEqual(len(fake.calls), 1)
+        self.assertNotIn("tools", fake.calls[0])
+        self.assertEqual(fake.calls[0]["keep_alive"], "10m")
+        messages = fake.calls[0]["messages"]
+        self.assertIn("Current information", messages[-1]["content"])  # type: ignore[index]
+        self.assertEqual(events[0].kind, "status")
 
-    def test_streaming_without_web_search_does_not_offer_tools(self) -> None:
+    def test_regular_prompt_skips_web_search_and_streams_immediately(self) -> None:
         class FakeOllama:
             def __init__(self) -> None:
                 self.calls: list[dict[str, object]] = []
-
-            def list(self) -> dict[str, object]:
-                return {"models": []}
 
             def chat(self, **kwargs: object) -> list[dict[str, object]]:
                 self.calls.append(kwargs)
                 return [{"message": {"content": "Local answer."}}]
 
         fake = FakeOllama()
-        client = OllamaChatClient(model="llama3.2", client_factory=lambda _: fake)
+        searched: list[str] = []
+        client = OllamaChatClient(
+            model="llama3.2",
+            client_factory=lambda _: fake,
+            search_fn=lambda query: searched.append(query) or [],
+        )
         cfg = ChatConfig(provider="ollama", model="llama3.2", web_search=False)
         events = list(client.stream_turn(prompt="Hello", history_messages=[], config=cfg))
 
         self.assertEqual(events[-1].result.text, "Local answer.")  # type: ignore[union-attr]
-        self.assertIsNone(fake.calls[0]["tools"])
+        self.assertEqual(searched, [])
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(fake.calls[0]["keep_alive"], "10m")
+
+    def test_current_question_reports_search_failure_instead_of_guessing(self) -> None:
+        class FakeOllama:
+            def __init__(self) -> None:
+                self.called = False
+
+            def chat(self, **kwargs: object) -> list[dict[str, object]]:
+                self.called = True
+                return [{"message": {"content": "This should not be returned."}}]
+
+        fake = FakeOllama()
+        client = OllamaChatClient(
+            model="llama3.2",
+            client_factory=lambda _: fake,
+            search_fn=lambda query: [],
+        )
+        config = ChatConfig(provider="ollama", model="llama3.2", web_search=False)
+
+        with self.assertRaisesRegex(Exception, "Web search returned no results"):
+            list(
+                client.stream_turn(
+                    prompt="What is the latest news today?",
+                    history_messages=[],
+                    config=config,
+                )
+            )
+        self.assertFalse(fake.called)
+
+    def test_history_is_limited_to_recent_messages_for_speed(self) -> None:
+        class FakeOllama:
+            def __init__(self) -> None:
+                self.messages: list[dict[str, object]] = []
+
+            def chat(self, **kwargs: object) -> list[dict[str, object]]:
+                self.messages = kwargs["messages"]  # type: ignore[assignment]
+                return [{"message": {"content": "Done."}}]
+
+        fake = FakeOllama()
+        client = OllamaChatClient(model="llama3.2", client_factory=lambda _: fake)
+        history = [
+            ChatMessage(role="user" if i % 2 == 0 else "model", text=f"message {i}")
+            for i in range(20)
+        ]
+        config = ChatConfig(provider="ollama", model="llama3.2", web_search=False)
+
+        list(client.stream_turn(prompt="Continue", history_messages=history, config=config))
+
+        self.assertEqual(len(fake.messages), 14)  # system + 12 history + latest user
+        self.assertEqual(fake.messages[1]["content"], "message 8")
 
 
 if __name__ == "__main__":

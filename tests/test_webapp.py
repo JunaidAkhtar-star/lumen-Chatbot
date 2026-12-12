@@ -21,6 +21,7 @@ from gemini_chat.web_app import (
 
 class FakeProvider:
     def stream_turn(self, **kwargs: object):
+        yield StreamEvent(kind="status", delta="Starting local model…")
         yield StreamEvent(kind="text", delta="Hello from web.")
         yield StreamEvent(
             kind="done",
@@ -64,6 +65,7 @@ class TestWebApp(unittest.TestCase):
                 saved = ChatSession.load("web-test", sessions_dir=sessions_dir)
 
             stream = "".join(chunks)
+            self.assertIn('event: status\ndata: {"message": "Starting local model…"}', stream)
             self.assertIn('event: delta\ndata: {"text": "Hello from web."}', stream)
             self.assertIn('"url": "https://example.com"', stream)
             self.assertEqual(len(saved.messages), 2)
