@@ -31,8 +31,8 @@ from .session import ChatSession, SourceCitation, TokenUsage
 COMMAND_SPECS: dict[str, str] = {
     "/help": "Show all commands and shortcuts",
     "/model": "Switch model (e.g. /model pro, /model flash)",
-    "/models": "List live Gemini models from API",
-    "/web": "Toggle Google Search grounding (on/off)",
+    "/models": "List available models from the active provider",
+    "/web": "Toggle web search (on/off)",
     "/think": "Set thinking budget (off|low|medium|high|auto)",
     "/thoughts": "Show/hide reasoning trace (on/off)",
     "/mode": "Switch persona (general|coder|teacher|writer|concise)",
@@ -174,8 +174,9 @@ class TerminalUI:
         """Render startup banner and quick tips."""
         web_badge = "[bold green]ON[/]" if config.web_search else "[dim]OFF[/]"
         think_badge = f"[cyan]{config.thinking}[/]"
-        title = Text("Lumen — Gemini Terminal Chatbot", style="bold bright_cyan")
+        title = Text("Lumen — Terminal Chatbot", style="bold bright_cyan")
         body = (
+            f"Provider: [bold white]{config.provider}[/]  |  "
             f"Model: [bold white]{config.model}[/]  |  "
             f"Mode: [magenta]{config.mode}[/]  |  "
             f"Web Search: {web_badge}  |  "
@@ -204,7 +205,7 @@ class TerminalUI:
         att_part = f" | Files: {len(attachments)}" if attachments else ""
         tok = f"{session.total_usage.total_tokens:,} tok" if session.total_usage.total_tokens else "0 tok"
         return HTML(
-            f" <b>{config.model}</b> | mode:<b>{config.mode}</b> | "
+            f" <b>{config.provider}:{config.model}</b> | mode:<b>{config.mode}</b> | "
             f"web:<b>{web}</b> | think:<b>{config.thinking}</b>{att_part} | "
             f"session:<b>{session.name}</b> ({tok}) | <i>/help</i> "
         )
@@ -318,11 +319,20 @@ class TerminalUI:
         self.console.print(presets)
         self.console.print(
             "[dim]Tips: Mention @path/to/file in any message to attach a file, "
-            "or wrap multi-line text in \"\"\" ... \"\"\". Press Ctrl+C while Gemini is replying to interrupt.[/]"
+            "or wrap multi-line text in \"\"\" ... \"\"\". Press Ctrl+C while a response is streaming to interrupt.[/]"
         )
 
-    def print_models(self, models: list[dict[str, str]], active_model: str) -> None:
-        table = Table(title="Available Gemini Models", box=box.ROUNDED, border_style="cyan")
+    def print_models(
+        self,
+        models: list[dict[str, str]],
+        active_model: str,
+        provider: str = "gemini",
+    ) -> None:
+        table = Table(
+            title=f"Available {provider.capitalize()} Models",
+            box=box.ROUNDED,
+            border_style="cyan",
+        )
         table.add_column("Model ID", style="bold green")
         table.add_column("Display Name", style="white")
         table.add_column("Description", style="dim")
@@ -404,7 +414,12 @@ class TerminalUI:
             )
 
         if text:
-            self.console.print(Text(f"\nGemini ({config.model}):", style="bold bright_blue"))
+            self.console.print(
+                Text(
+                    f"\n{config.provider.capitalize()} ({config.model}):",
+                    style="bold bright_blue",
+                )
+            )
             if config.render_markdown:
                 self.console.print(Markdown(text))
             else:
@@ -437,7 +452,9 @@ class TerminalUI:
                 kind = getattr(ev, "kind", "")
                 if kind == "text":
                     if not printed_header:
-                        sys.stdout.write(f"\nGemini ({config.model}):\n")
+                        sys.stdout.write(
+                            f"\n{config.provider.capitalize()} ({config.model}):\n"
+                        )
                         printed_header = True
                     sys.stdout.write(getattr(ev, "delta", ""))
                     sys.stdout.flush()
@@ -481,7 +498,12 @@ class TerminalUI:
                     visible_text = "...\n" + "\n".join(lines[-max_height:])
                 else:
                     visible_text = current_text
-                blocks.append(Text(f"Gemini ({config.model}):", style="bold bright_blue"))
+                blocks.append(
+                    Text(
+                        f"{config.provider.capitalize()} ({config.model}):",
+                        style="bold bright_blue",
+                    )
+                )
                 blocks.append(Markdown(visible_text))
                 blocks.append(Spinner("dots", text=" streaming...", style="dim cyan"))
 

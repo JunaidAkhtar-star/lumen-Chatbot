@@ -12,6 +12,7 @@ HISTORY_FILE = BASE_DIR / ".chat_history"
 ENV_FILE = BASE_DIR / ".env"
 
 DEFAULT_MODEL = "gemini-3.6-flash"
+DEFAULT_OLLAMA_MODEL = "llama3.2"
 
 MODEL_PRESETS: dict[str, str] = {
     "flash": "gemini-3.6-flash",
@@ -43,7 +44,7 @@ MODES: dict[str, dict[str, str]] = {
         "label": "General Expert",
         "prompt": (
             "You are a highly capable, accurate, and thoughtful AI assistant running in the user's terminal. "
-            "Give direct, well-structured, verified answers. When uncertain, verify with Google Search when available "
+            "Give direct, well-structured, verified answers. When uncertain, use web search when available "
             "or state uncertainty clearly instead of guessing. Format explanations cleanly using Markdown, code blocks "
             "with language tags, and concise bullet points or tables where helpful."
         ),
@@ -85,8 +86,14 @@ MODES: dict[str, dict[str, str]] = {
 class ChatConfig:
     """Runtime settings for a chatbot session."""
 
+    provider: str = field(
+        default_factory=lambda: os.getenv("CHAT_PROVIDER", "gemini").lower()
+    )
     model: str = field(
         default_factory=lambda: os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
+    )
+    ollama_host: str = field(
+        default_factory=lambda: os.getenv("OLLAMA_HOST", "http://localhost:11434")
     )
     mode: str = "general"
     custom_system_prompt: str | None = None

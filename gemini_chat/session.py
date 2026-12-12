@@ -249,6 +249,7 @@ class ChatSession:
         return False
 
     def export_markdown(self, output_path: Path) -> Path:
+        provider = str(self.metadata.get("provider", "gemini")).capitalize()
         lines: list[str] = [
             f"# Gemini Chat Session: {self.name}",
             "",
@@ -260,7 +261,11 @@ class ChatSession:
             "",
         ]
         for msg in self.messages:
-            heading = "## You" if msg.role == "user" else f"## Gemini ({msg.model or 'model'})"
+            heading = (
+                "## You"
+                if msg.role == "user"
+                else f"## {provider} ({msg.model or 'model'})"
+            )
             lines.append(heading)
             if msg.attachments:
                 lines.append(f"*Attachments: {', '.join(msg.attachments)}*")
