@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -221,10 +221,11 @@ def get_session(name: str) -> dict[str, Any]:
     }
 
 
-@app.delete("/api/sessions/{name}", status_code=204)
-def delete_session(name: str) -> None:
+@app.delete("/api/sessions/{name}", status_code=204, response_class=Response)
+def delete_session(name: str) -> Response:
     if not ChatSession.delete_session(name, sessions_dir=SESSIONS_DIR):
         raise HTTPException(status_code=404, detail="Chat session not found.")
+    return Response(status_code=204)
 
 
 @app.post("/api/chat")

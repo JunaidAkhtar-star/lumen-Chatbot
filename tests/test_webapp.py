@@ -10,7 +10,13 @@ from unittest.mock import patch
 from gemini_chat.client import StreamEvent, StreamResult
 from gemini_chat.config import DEFAULT_MODEL
 from gemini_chat.session import ChatSession, SourceCitation, TokenUsage
-from gemini_chat.web_app import ChatRequest, UploadedFile, _decode_attachments, chat
+from gemini_chat.web_app import (
+    ChatRequest,
+    UploadedFile,
+    _decode_attachments,
+    chat,
+    delete_session,
+)
 
 
 class FakeProvider:
@@ -27,6 +33,18 @@ class FakeProvider:
 
 
 class TestWebApp(unittest.TestCase):
+    def test_delete_session_returns_empty_204_response(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sessions_dir = Path(tmp)
+            session = ChatSession("web-delete-test", sessions_dir=sessions_dir)
+            session.save()
+
+            with patch("gemini_chat.web_app.SESSIONS_DIR", sessions_dir):
+                response = delete_session("web-delete-test")
+
+            self.assertEqual(response.status_code, 204)
+            self.assertFalse(session.session_path().exists())
+
     def test_chat_endpoint_streams_and_persists_turn(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sessions_dir = Path(tmp)
