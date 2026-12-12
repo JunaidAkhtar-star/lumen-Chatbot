@@ -35,7 +35,11 @@ class StreamResult:
     interrupted: bool = False
 
 
-class GeminiAPIError(Exception):
+class ChatProviderError(Exception):
+    """Human-friendly wrapper around model provider and network errors."""
+
+
+class GeminiAPIError(ChatProviderError):
     """Human-friendly wrapper around Gemini SDK and network errors."""
 
 

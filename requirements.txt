@@ -3,3 +3,7 @@ rich>=13.9.0
 prompt_toolkit>=3.0.48
 python-dotenv>=1.0.0
 pyperclip>=1.9.0
+ollama>=0.4.0
+ddgs>=9.0.0
+fastapi>=0.115.0
+uvicorn>=0.30.0

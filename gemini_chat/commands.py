@@ -15,6 +15,7 @@ from .session import ChatSession, sanitize_session_name
 
 if TYPE_CHECKING:
     from .client import GeminiChatClient
+    from .ollama_client import OllamaChatClient
     from .ui import TerminalUI
 
 
@@ -99,7 +100,7 @@ def handle_command(
     *,
     config: ChatConfig,
     session: ChatSession,
-    client: GeminiChatClient,
+    client: GeminiChatClient | OllamaChatClient,
     ui: TerminalUI,
     attachments: list[AttachmentItem],
     on_save_key: callable | None = None,
@@ -112,19 +113,24 @@ def handle_command(
 
     if cmd in {"/exit", "/quit", "/q"}:
         if config.auto_save and session.messages:
-            session.save(metadata={"model": config.model, "mode": config.mode})
+            session.save(metadata={"provider": config.provider, "model": config.model, "mode": config.mode})
         return CommandResult(action="exit")
 
     if cmd in {"/help", "/?"}:
-        ui.print_help()
+        ui.print_help(provider=config.provider)
         return CommandResult()
 
     if cmd == "/model":
         if not arg:
             ui.info(f"Current model: {config.model}")
-            ui.info(f"Quick aliases: {', '.join(f'{k}={v}' for k, v in MODEL_PRESETS.items())}")
+            if config.provider == "gemini":
+                ui.info(
+                    f"Quick aliases: {', '.join(f'{k}={v}' for k, v in MODEL_PRESETS.items())}"
+                )
+            else:
+                ui.info("Use /models to list installed Ollama models.")
             return CommandResult()
-        resolved = config.resolve_model_name(arg)
+        resolved = arg if config.provider == "ollama" else config.resolve_model_name(arg)
         config.model = resolved
         ui.success(f"Switched model to '{config.model}'.")
         return CommandResult()
@@ -132,7 +138,7 @@ def handle_command(
     if cmd == "/models":
         try:
             models = client.list_models()
-            ui.print_models(models, config.model)
+            ui.print_models(models, config.model, provider=config.provider)
         except Exception as exc:
             ui.error(str(exc))
         return CommandResult()
@@ -143,11 +149,14 @@ def handle_command(
             ui.error("Usage: /web [on|off]")
             return CommandResult()
         config.web_search = new_val
-        state = "ON (live Google Search grounding enabled)" if new_val else "OFF"
+        state = "ON (web search enabled)" if new_val else "OFF"
         ui.success(f"Web search is now {state}.")
         return CommandResult()
 
     if cmd == "/think":
+        if config.provider == "ollama":
+            ui.error("Explicit thinking budgets are currently supported only by Gemini.")
+            return CommandResult()
         if not arg:
             ui.info(f"Current thinking level: {config.thinking} (options: {', '.join(THINKING_LEVELS)})")
             return CommandResult()
@@ -160,6 +169,9 @@ def handle_command(
         return CommandResult()
 
     if cmd == "/thoughts":
+        if config.provider == "ollama":
+            ui.error("Reasoning-trace display is currently supported only by Gemini.")
+            return CommandResult()
         new_val = _parse_bool_toggle(arg, config.show_thoughts)
         if new_val is None:
             ui.error("Usage: /thoughts [on|off]")
@@ -272,7 +284,7 @@ def handle_command(
             ui.warning("Nothing to undo.")
             return CommandResult()
         if config.auto_save:
-            session.save(metadata={"model": config.model, "mode": config.mode})
+            session.save(metadata={"provider": config.provider, "model": config.model, "mode": config.mode})
         ui.success("Removed the last turn from conversation history.")
         return CommandResult()
 
@@ -295,7 +307,7 @@ def handle_command(
 
     if cmd == "/new":
         if config.auto_save and session.messages:
-            session.save(metadata={"model": config.model, "mode": config.mode})
+            session.save(metadata={"provider": config.provider, "model": config.model, "mode": config.mode})
         new_name = sanitize_session_name(arg) if arg else sanitize_session_name(
             f"chat-{len(ChatSession.list_sessions(session.sessions_dir)) + 1}"
         )
@@ -308,7 +320,10 @@ def handle_command(
 
     if cmd == "/save":
         target = sanitize_session_name(arg) if arg else session.name
-        path = session.save(target, metadata={"model": config.model, "mode": config.mode})
+        path = session.save(
+            target,
+            metadata={"provider": config.provider, "model": config.model, "mode": config.mode},
+        )
         config.session_name = session.name
         ui.success(f"Saved session '{session.name}' -> {path}")
         return CommandResult()
@@ -326,8 +341,14 @@ def handle_command(
             session.updated_at = loaded.updated_at
             session.metadata = loaded.metadata
             config.session_name = loaded.name
-            if "model" in loaded.metadata:
+            loaded_provider = loaded.metadata.get("provider", config.provider)
+            if loaded_provider == config.provider and "model" in loaded.metadata:
                 config.model = loaded.metadata["model"]
+            elif loaded_provider != config.provider:
+                ui.warning(
+                    f"Session was created with {loaded_provider}; keeping current "
+                    f"provider ({config.provider}) and model ({config.model})."
+                )
             if "mode" in loaded.metadata and loaded.metadata["mode"] in MODES:
                 config.mode = loaded.metadata["mode"]
             ui.success(f"Loaded session '{session.name}' ({len(session.messages)} messages).")
@@ -381,6 +402,8 @@ def handle_command(
     if cmd == "/key":
         if on_save_key is not None:
             on_save_key()
+        else:
+            ui.error("API key management is only available with the Gemini provider.")
         return CommandResult()
 
     ui.warning(f"Unknown command '{cmd}'. Type /help to see all commands.")

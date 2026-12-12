@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import html
 import os
 import sys
 from pathlib import Path
@@ -31,8 +32,8 @@ from .session import ChatSession, SourceCitation, TokenUsage
 COMMAND_SPECS: dict[str, str] = {
     "/help": "Show all commands and shortcuts",
     "/model": "Switch model (e.g. /model pro, /model flash)",
-    "/models": "List live Gemini models from API",
-    "/web": "Toggle Google Search grounding (on/off)",
+    "/models": "List available models from the active provider",
+    "/web": "Toggle web search (on/off)",
     "/think": "Set thinking budget (off|low|medium|high|auto)",
     "/thoughts": "Show/hide reasoning trace (on/off)",
     "/mode": "Switch persona (general|coder|teacher|writer|concise)",
@@ -171,26 +172,57 @@ class TerminalUI:
         return self._prompt_session
 
     def print_banner(self, config: ChatConfig, session: ChatSession) -> None:
-        """Render startup banner and quick tips."""
-        web_badge = "[bold green]ON[/]" if config.web_search else "[dim]OFF[/]"
-        think_badge = f"[cyan]{config.thinking}[/]"
-        title = Text("Lumen — Gemini Terminal Chatbot", style="bold bright_cyan")
-        body = (
-            f"Model: [bold white]{config.model}[/]  |  "
-            f"Mode: [magenta]{config.mode}[/]  |  "
-            f"Web Search: {web_badge}  |  "
-            f"Thinking: {think_badge}\n"
-            f"Session: [yellow]{session.name}[/] ({len(session.messages)} msgs)  |  "
-            f"Type [bold]/help[/] for commands, [bold]@file[/] to attach files, "
-            f"[bold]Esc+Enter[/] for newline."
+        """Render a compact branded dashboard and the most useful next actions."""
+        title = Text()
+        title.append(" LUMEN ", style="bold bright_cyan")
+        title.append("// ", style="dim")
+        title.append("YOUR TERMINAL AI", style="bold white")
+
+        status = Table.grid(padding=(0, 2))
+        status.add_column(style="dim")
+        status.add_column(style="bold white")
+        status.add_column(style="dim")
+        status.add_column(style="bold white")
+        status.add_row(
+            "PROVIDER",
+            config.provider.upper(),
+            "MODEL",
+            config.model,
         )
+        status.add_row(
+            "PERSONA",
+            config.mode,
+            "WEB SEARCH",
+            Text("ON" if config.web_search else "OFF",
+                 style="bold green" if config.web_search else "dim"),
+        )
+        status.add_row(
+            "SESSION",
+            f"{session.name}  ·  {len(session.messages)} messages",
+            "THINKING",
+            config.thinking if config.provider == "gemini" else "managed by model",
+        )
+
+        actions = Text()
+        actions.append("Start chatting", style="bold bright_white")
+        actions.append("  ·  ", style="dim")
+        actions.append("/help", style="bold cyan")
+        actions.append(" commands", style="dim")
+        actions.append("  ·  ", style="dim")
+        actions.append("@path", style="bold yellow")
+        actions.append(" attach a file", style="dim")
+        actions.append("  ·  ", style="dim")
+        actions.append("Esc+Enter", style="bold magenta")
+        actions.append(" new line", style="dim")
+
+        content = Group(status, Text(""), actions)
         self.console.print(
             Panel(
-                body,
+                content,
                 title=title,
-                border_style="bright_blue",
+                border_style="cyan",
                 box=box.ROUNDED,
-                padding=(0, 1),
+                padding=(1, 2),
             )
         )
 
@@ -203,10 +235,16 @@ class TerminalUI:
         web = "ON" if config.web_search else "OFF"
         att_part = f" | Files: {len(attachments)}" if attachments else ""
         tok = f"{session.total_usage.total_tokens:,} tok" if session.total_usage.total_tokens else "0 tok"
+        provider_model = html.escape(f"{config.provider}:{config.model}")
+        mode = html.escape(config.mode)
+        thinking = html.escape(
+            config.thinking if config.provider == "gemini" else "model"
+        )
+        name = html.escape(session.name)
         return HTML(
-            f" <b>{config.model}</b> | mode:<b>{config.mode}</b> | "
-            f"web:<b>{web}</b> | think:<b>{config.thinking}</b>{att_part} | "
-            f"session:<b>{session.name}</b> ({tok}) | <i>/help</i> "
+            f" <b>{provider_model}</b> | persona:<b>{mode}</b> | "
+            f"web:<b>{web}</b> | think:<b>{thinking}</b>{att_part} | "
+            f"chat:<b>{name}</b> ({tok}) | <i>/help</i> "
         )
 
     def read_user_input(
@@ -278,6 +316,34 @@ class TerminalUI:
         except (KeyboardInterrupt, EOFError):
             return None
 
+    def choose_provider(self) -> str:
+        """Guide first-time interactive users to a cloud or local provider."""
+        self.console.print(
+            Panel(
+                "[bold cyan]Choose how Lumen should answer[/]\n\n"
+                "[bold]1  Gemini[/]  Cloud models; requires a Gemini API key.\n"
+                "[bold]2  Ollama[/]  Local models; requires Ollama to be installed and running.\n\n"
+                "[dim]You can change this later with CHAT_PROVIDER or --provider.[/]",
+                title="[bold bright_cyan]FIRST-RUN SETUP[/]",
+                border_style="cyan",
+                box=box.ROUNDED,
+                padding=(1, 2),
+            )
+        )
+        prompt_session = PromptSession()
+        while True:
+            try:
+                choice = prompt_session.prompt(
+                    HTML("<ansicyan><b>Select provider [1/2] (default 1): </b></ansicyan>")
+                ).strip()
+            except (KeyboardInterrupt, EOFError):
+                return "gemini"
+            if choice in {"", "1"}:
+                return "gemini"
+            if choice == "2":
+                return "ollama"
+            self.warning("Choose 1 for Gemini or 2 for Ollama.")
+
     def ask_yes_no(self, question: str, default: bool = True) -> bool:
         suffix = "[Y/n]" if default else "[y/N]"
         try:
@@ -300,29 +366,78 @@ class TerminalUI:
     def error(self, message: str) -> None:
         self.console.print(f"[bold red]Error:[/] {message}")
 
-    def print_help(self) -> None:
-        table = Table(title="Commands", box=box.ROUNDED, border_style="bright_blue")
-        table.add_column("Command", style="bold cyan", no_wrap=True)
-        table.add_column("Description", style="white")
-        for cmd, desc in COMMAND_SPECS.items():
-            table.add_row(cmd, desc)
+    def print_help(self, provider: str = "gemini") -> None:
+        """Show grouped commands and provider-aware starter hints."""
+        categories = {
+            "Getting started": (
+                "/help",
+                "/new",
+                "/clear",
+                "/retry",
+                "/undo",
+                "/multiline",
+                "/exit",
+            ),
+            "Models & style": ("/model", "/models", "/mode", "/system", "/temp"),
+            "Tools": ("/web", "/attach", "/attachments", "/copy", "/raw"),
+            "Sessions": ("/save", "/load", "/sessions", "/delete", "/export", "/usage"),
+        }
+        if provider == "gemini":
+            categories["Account"] = ("/key",)
+        table = Table(
+            title="LUMEN QUICK GUIDE",
+            box=box.ROUNDED,
+            border_style="cyan",
+            show_header=True,
+            header_style="bold white",
+        )
+        table.add_column("AREA", style="bold magenta", no_wrap=True)
+        table.add_column("COMMAND", style="bold cyan", no_wrap=True)
+        table.add_column("WHAT IT DOES", style="white")
+        for category, commands in categories.items():
+            for index, command in enumerate(commands):
+                table.add_row(
+                    category if index == 0 else "",
+                    command,
+                    COMMAND_SPECS[command],
+                )
         self.console.print(table)
 
-        presets = Table(title="Quick Model Aliases", box=box.SIMPLE)
-        presets.add_column("Alias", style="bold magenta")
-        presets.add_column("Model ID", style="green")
-        presets.add_column("Best For", style="white")
-        for alias in ("flash", "pro", "flash-lite"):
-            model_id = MODEL_PRESETS[alias]
-            presets.add_row(alias, model_id, MODEL_DESCRIPTIONS.get(model_id, ""))
-        self.console.print(presets)
+        if provider == "gemini":
+            presets = Table(title="Gemini model shortcuts", box=box.SIMPLE)
+            presets.add_column("Shortcut", style="bold magenta")
+            presets.add_column("Model", style="green")
+            presets.add_column("Best for", style="white")
+            for alias in ("flash", "pro", "flash-lite"):
+                model_id = MODEL_PRESETS[alias]
+                presets.add_row(alias, model_id, MODEL_DESCRIPTIONS.get(model_id, ""))
+            self.console.print(presets)
+        else:
+            self.console.print(
+                "[dim]Ollama: use /models to see installed models, then /model <name> to switch.[/]"
+            )
         self.console.print(
-            "[dim]Tips: Mention @path/to/file in any message to attach a file, "
-            "or wrap multi-line text in \"\"\" ... \"\"\". Press Ctrl+C while Gemini is replying to interrupt.[/]"
+            Panel(
+                "[bold]Try this:[/] ask a question, type [cyan]/web on[/] for current info, "
+                "or include [yellow]@report.pdf[/] to attach a file.\n"
+                "[dim]Tip: press Tab for command completion; Ctrl+C interrupts a response.[/]",
+                border_style="dim",
+                box=box.ROUNDED,
+                padding=(0, 1),
+            )
         )
 
-    def print_models(self, models: list[dict[str, str]], active_model: str) -> None:
-        table = Table(title="Available Gemini Models", box=box.ROUNDED, border_style="cyan")
+    def print_models(
+        self,
+        models: list[dict[str, str]],
+        active_model: str,
+        provider: str = "gemini",
+    ) -> None:
+        table = Table(
+            title=f"Available {provider.capitalize()} Models",
+            box=box.ROUNDED,
+            border_style="cyan",
+        )
         table.add_column("Model ID", style="bold green")
         table.add_column("Display Name", style="white")
         table.add_column("Description", style="dim")
@@ -404,7 +519,12 @@ class TerminalUI:
             )
 
         if text:
-            self.console.print(Text(f"\nGemini ({config.model}):", style="bold bright_blue"))
+            self.console.print(
+                Text(
+                    f"\n{config.provider.capitalize()} ({config.model}):",
+                    style="bold bright_blue",
+                )
+            )
             if config.render_markdown:
                 self.console.print(Markdown(text))
             else:
@@ -437,7 +557,9 @@ class TerminalUI:
                 kind = getattr(ev, "kind", "")
                 if kind == "text":
                     if not printed_header:
-                        sys.stdout.write(f"\nGemini ({config.model}):\n")
+                        sys.stdout.write(
+                            f"\n{config.provider.capitalize()} ({config.model}):\n"
+                        )
                         printed_header = True
                     sys.stdout.write(getattr(ev, "delta", ""))
                     sys.stdout.flush()
@@ -481,7 +603,12 @@ class TerminalUI:
                     visible_text = "...\n" + "\n".join(lines[-max_height:])
                 else:
                     visible_text = current_text
-                blocks.append(Text(f"Gemini ({config.model}):", style="bold bright_blue"))
+                blocks.append(
+                    Text(
+                        f"{config.provider.capitalize()} ({config.model}):",
+                        style="bold bright_blue",
+                    )
+                )
                 blocks.append(Markdown(visible_text))
                 blocks.append(Spinner("dots", text=" streaming...", style="dim cyan"))
 

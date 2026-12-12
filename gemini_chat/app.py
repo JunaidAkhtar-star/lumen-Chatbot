@@ -1,4 +1,4 @@
-"""Main CLI and interactive REPL application for Gemini Terminal Chatbot."""
+"""Main CLI and interactive REPL application for Lumen."""
 
 from __future__ import annotations
 
@@ -8,10 +8,27 @@ import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
+from dotenv import load_dotenv
+
 from .attachments import AttachmentItem, load_attachment
-from .client import GeminiAPIError, GeminiChatClient, StreamResult, load_api_key, save_api_key
+from .client import (
+    ChatProviderError,
+    GeminiAPIError,
+    GeminiChatClient,
+    StreamResult,
+    load_api_key,
+    save_api_key,
+)
 from .commands import extract_inline_attachments, handle_command
-from .config import ENV_FILE, MODES, SESSIONS_DIR, THINKING_LEVELS, ChatConfig
+from .config import (
+    DEFAULT_OLLAMA_MODEL,
+    ENV_FILE,
+    MODES,
+    SESSIONS_DIR,
+    THINKING_LEVELS,
+    ChatConfig,
+)
+from .ollama_client import OllamaChatClient
 from .session import ChatSession, sanitize_session_name
 from .ui import TerminalUI
 
@@ -19,7 +36,7 @@ from .ui import TerminalUI
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="lumen",
-        description="Lumen — Full-featured Gemini LLM chatbot in your terminal.",
+        description="Lumen — A terminal chatbot using Gemini or Ollama.",
     )
     parser.add_argument(
         "prompt",
@@ -29,7 +46,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "-m",
         "--model",
-        help="Gemini model or alias (flash, pro, flash-lite, or full model ID).",
+        help="Model name or alias (Gemini model ID or an installed Ollama model).",
+    )
+    parser.add_argument(
+        "--provider",
+        choices=("gemini", "ollama"),
+        help="Model provider (defaults to CHAT_PROVIDER or gemini).",
     )
     parser.add_argument(
         "--mode",
@@ -41,13 +63,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         dest="web_search",
         action="store_true",
         default=None,
-        help="Enable live Google Search grounding.",
+        help="Enable live web search.",
     )
     parser.add_argument(
         "--no-web",
         dest="web_search",
         action="store_false",
-        help="Disable live Google Search grounding.",
+        help="Disable web search.",
     )
     parser.add_argument(
         "--think",
@@ -57,7 +79,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--thoughts",
         action="store_true",
-        help="Display Gemini's reasoning trace when available.",
+        help="Display reasoning traces when available from the provider.",
     )
     parser.add_argument(
         "-f",
@@ -89,9 +111,19 @@ def ensure_client(
     ui: TerminalUI,
     *,
     interactive: bool,
+    provider: str = "gemini",
+    model: str = DEFAULT_OLLAMA_MODEL,
+    ollama_host: str = "http://localhost:11434",
     client_factory: Callable[[str], object] | None = None,
-) -> GeminiChatClient | None:
+) -> GeminiChatClient | OllamaChatClient | None:
     """Resolve API key (with interactive onboarding if needed) and return a validated client."""
+    if provider == "ollama":
+        try:
+            return OllamaChatClient(model=model, host=ollama_host)
+        except ChatProviderError as exc:
+            ui.error(str(exc))
+            return None
+
     api_key = load_api_key(ENV_FILE)
     if api_key:
         try:
@@ -128,14 +160,14 @@ def ensure_client(
 def execute_turn(
     *,
     prompt: str,
-    client: GeminiChatClient,
+    client: GeminiChatClient | OllamaChatClient,
     session: ChatSession,
     config: ChatConfig,
     ui: TerminalUI,
     staged_attachments: list[AttachmentItem],
     interactive: bool = True,
 ) -> bool:
-    """Send a single user prompt to Gemini, stream the output, and record the turn."""
+    """Send a prompt through the active provider, stream output, and record the turn."""
     cleaned_prompt, combined_attachments, warnings = extract_inline_attachments(
         prompt, staged_attachments
     )
@@ -162,7 +194,7 @@ def execute_turn(
     except KeyboardInterrupt:
         ui.warning("\n[Cancelled before response started]")
         return False
-    except GeminiAPIError as exc:
+    except ChatProviderError as exc:
         ui.error(str(exc))
         return False
 
@@ -197,7 +229,13 @@ def execute_turn(
         )
         staged_attachments.clear()
         if config.auto_save and interactive:
-            session.save(metadata={"model": config.model, "mode": config.mode})
+            session.save(
+                metadata={
+                    "provider": config.provider,
+                    "model": config.model,
+                    "mode": config.mode,
+                }
+            )
 
     return True
 
@@ -258,14 +296,33 @@ def _read_piped_stdin() -> str:
 
 def run_app(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
+    load_dotenv(dotenv_path=ENV_FILE, override=False)
+    ui = TerminalUI()
     config = ChatConfig()
+    if args.provider:
+        config.provider = args.provider
+    elif (
+        not os.getenv("CHAT_PROVIDER")
+        and not load_api_key(ENV_FILE)
+        and not args.prompt
+        and sys.stdin.isatty()
+    ):
+        config.provider = ui.choose_provider()
 
     if args.model:
-        config.model = config.resolve_model_name(args.model)
+        config.model = (
+            args.model.strip()
+            if config.provider == "ollama"
+            else config.resolve_model_name(args.model)
+        )
+    elif config.provider == "ollama":
+        config.model = DEFAULT_OLLAMA_MODEL
     if args.mode:
         config.mode = args.mode
     if args.web_search is not None:
         config.web_search = args.web_search
+    elif config.provider == "ollama":
+        config.web_search = True
     if args.think:
         config.thinking = args.think
     if args.thoughts:
@@ -274,7 +331,9 @@ def run_app(argv: Sequence[str] | None = None) -> int:
         config.render_markdown = False
     config.session_name = sanitize_session_name(args.session)
 
-    ui = TerminalUI()
+    if config.provider not in {"gemini", "ollama"}:
+        ui.error("CHAT_PROVIDER must be either 'gemini' or 'ollama'.")
+        return 2
 
     # Load CLI file attachments
     staged_attachments: list[AttachmentItem] = []
@@ -291,7 +350,13 @@ def run_app(argv: Sequence[str] | None = None) -> int:
     cli_prompt = " ".join(args.prompt).strip()
     is_oneshot = bool(cli_prompt or stdin_text)
 
-    client = ensure_client(ui, interactive=not is_oneshot)
+    client = ensure_client(
+        ui,
+        interactive=not is_oneshot,
+        provider=config.provider,
+        model=config.model,
+        ollama_host=config.ollama_host,
+    )
     if client is None:
         return 1
 
@@ -311,7 +376,11 @@ def run_app(argv: Sequence[str] | None = None) -> int:
         return 0 if ok else 1
 
     session = _load_or_create_session(config.session_name, force_new=args.new)
-    if not args.model and session.metadata.get("model"):
+    if (
+        not args.model
+        and session.metadata.get("provider", config.provider) == config.provider
+        and session.metadata.get("model")
+    ):
         config.model = str(session.metadata["model"])
     if not args.mode and session.metadata.get("mode") in MODES:
         config.mode = str(session.metadata["mode"])
@@ -320,6 +389,9 @@ def run_app(argv: Sequence[str] | None = None) -> int:
 
     def _update_key() -> None:
         nonlocal client
+        if config.provider != "gemini":
+            ui.error("API key management is only available with the Gemini provider.")
+            return
         new_key = ui.prompt_api_key(first_run=False)
         if not new_key:
             ui.info("API key unchanged.")
@@ -342,7 +414,13 @@ def run_app(argv: Sequence[str] | None = None) -> int:
             continue
         except EOFError:
             if config.auto_save and session.messages:
-                session.save(metadata={"model": config.model, "mode": config.mode})
+                session.save(
+                    metadata={
+                        "provider": config.provider,
+                        "model": config.model,
+                        "mode": config.mode,
+                    }
+                )
             ui.info("\nGoodbye!")
             break
 
@@ -358,7 +436,7 @@ def run_app(argv: Sequence[str] | None = None) -> int:
                 client=client,
                 ui=ui,
                 attachments=staged_attachments,
-                on_save_key=_update_key,
+                on_save_key=_update_key if config.provider == "gemini" else None,
             )
             if cmd_res.action == "exit":
                 ui.info("Goodbye!")
