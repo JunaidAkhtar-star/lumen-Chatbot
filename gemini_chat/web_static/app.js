@@ -147,7 +147,9 @@
       : ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"];
     modelSelect.replaceChildren();
     modelSelect.disabled = true;
-    addOption(modelSelect, "", "Loading models…");
+    const loadingModel = preferred || fallbacks[0];
+    addOption(modelSelect, loadingModel, `${loadingModel} · loading`);
+    modelSelect.value = loadingModel;
     try {
       const result = await api(`/api/models?provider=${encodeURIComponent(provider)}`);
       const models = result.models || [];
@@ -432,7 +434,7 @@
       session: state.session,
       prompt: prompt || "Please analyze the attached file(s).",
       provider: providerSelect.value,
-      model: modelSelect.value,
+      model: modelSelect.value || (providerSelect.value === "ollama" ? "llama3.2" : "gemini-3.6-flash"),
       mode: modeSelect.value || "general",
       web_search: webToggle.checked,
       attachments,

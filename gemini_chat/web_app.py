@@ -48,7 +48,7 @@ class ChatRequest(BaseModel):
     session: str = Field(min_length=1, max_length=100)
     prompt: str = Field(min_length=1, max_length=100_000)
     provider: Literal["gemini", "ollama"] = "gemini"
-    model: str = Field(min_length=1, max_length=200)
+    model: str = Field(default="", max_length=200)
     mode: str = Field(default="general", max_length=50)
     web_search: bool = False
     attachments: list[UploadedFile] = Field(default_factory=list, max_length=10)
@@ -241,11 +241,14 @@ def chat(body: ChatRequest) -> StreamingResponse:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Create or select a chat session first.") from exc
 
-    client = _client(body.provider, body.model)
+    model = body.model.strip() or (
+        DEFAULT_OLLAMA_MODEL if body.provider == "ollama" else DEFAULT_MODEL
+    )
+    client = _client(body.provider, model)
     attachments = _decode_attachments(body.attachments, provider=body.provider)
     config = ChatConfig(
         provider=body.provider,
-        model=body.model,
+        model=model,
         mode=body.mode,
         web_search=body.web_search,
         auto_save=True,
@@ -277,7 +280,7 @@ def chat(body: ChatRequest) -> StreamingResponse:
             session.add_model_message(
                 result.text or "[Interrupted before output]",
                 thoughts=result.thoughts,
-                model=body.model,
+                model=model,
                 sources=result.sources,
                 search_queries=result.search_queries,
                 usage=result.usage,
@@ -285,7 +288,7 @@ def chat(body: ChatRequest) -> StreamingResponse:
             session.save(
                 metadata={
                     "provider": body.provider,
-                    "model": body.model,
+                    "model": model,
                     "mode": body.mode,
                 }
             )

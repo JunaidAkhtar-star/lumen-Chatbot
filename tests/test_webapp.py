@@ -54,7 +54,6 @@ class TestWebApp(unittest.TestCase):
                 session="web-test",
                 prompt="Say hello",
                 provider="gemini",
-                model=DEFAULT_MODEL,
             )
             with (
                 patch("gemini_chat.web_app.SESSIONS_DIR", sessions_dir),
@@ -69,6 +68,7 @@ class TestWebApp(unittest.TestCase):
             self.assertIn('"url": "https://example.com"', stream)
             self.assertEqual(len(saved.messages), 2)
             self.assertEqual(saved.messages[1].text, "Hello from web.")
+            self.assertEqual(saved.messages[1].model, DEFAULT_MODEL)
             self.assertEqual(saved.metadata["provider"], "gemini")
 
     def test_web_upload_strips_paths_and_decodes_text(self) -> None:
