@@ -80,6 +80,7 @@ def _decode_attachments(
     uploads: list[UploadedFile], *, provider: str
 ) -> list[AttachmentItem]:
     attachments: list[AttachmentItem] = []
+    total_bytes = 0
     for upload in uploads:
         safe_name = Path(upload.name.replace("\\", "/")).name
         if not safe_name or safe_name in {".", ".."}:
@@ -88,6 +89,12 @@ def _decode_attachments(
             raw = base64.b64decode(upload.data_base64, validate=True)
         except (binascii.Error, ValueError) as exc:
             raise HTTPException(status_code=400, detail=f"Invalid file data for {safe_name}.") from exc
+        total_bytes += len(raw)
+        if total_bytes > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Attachments exceed the 20 MB total upload limit.",
+            )
 
         mime_type = upload.mime_type
         if not mime_type or mime_type == "application/octet-stream":
