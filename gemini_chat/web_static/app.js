@@ -347,7 +347,7 @@
         await loadModels(session.metadata.model);
       }
       if (session.metadata?.mode) modeSelect.value = session.metadata.mode;
-      webToggle.checked = false;
+      webToggle.checked = providerSelect.value === "ollama";
       webDot.style.opacity = webToggle.checked ? "1" : "0";
       renderSessions();
       conversation.scrollTop = conversation.scrollHeight;
@@ -442,7 +442,6 @@
       model: modelSelect.value || (providerSelect.value === "ollama" ? "llama3.2" : "gemini-3.6-flash"),
       mode: modeSelect.value || "general",
       web_search: webToggle.checked,
-      auto_web_search: providerSelect.value === "ollama",
       attachments,
     };
 
@@ -523,7 +522,7 @@
       providerSelect.value = status.default_provider;
       modeSelect.replaceChildren();
       for (const mode of status.modes) addOption(modeSelect, mode.id, mode.label);
-      webToggle.checked = false;
+      webToggle.checked = status.default_provider === "ollama";
       webDot.style.opacity = webToggle.checked ? "1" : "0";
       const modelsAvailable = await loadModels(status.default_model);
       const ready = status.default_provider === "ollama"
@@ -562,7 +561,7 @@
     renderAttachments();
   });
   providerSelect.addEventListener("change", async () => {
-    webToggle.checked = false;
+    webToggle.checked = providerSelect.value === "ollama";
     webDot.style.opacity = webToggle.checked ? "1" : "0";
     const modelsAvailable = await loadModels();
     const ready = providerSelect.value === "ollama"

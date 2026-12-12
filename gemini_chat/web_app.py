@@ -50,8 +50,7 @@ class ChatRequest(BaseModel):
     provider: Literal["gemini", "ollama"] = "gemini"
     model: str = Field(default="", max_length=200)
     mode: str = Field(default="general", max_length=50)
-    web_search: bool = False
-    auto_web_search: bool = True
+    web_search: bool | None = None
     attachments: list[UploadedFile] = Field(default_factory=list, max_length=10)
 
 
@@ -251,8 +250,9 @@ def chat(body: ChatRequest) -> StreamingResponse:
         provider=body.provider,
         model=model,
         mode=body.mode,
-        web_search=body.web_search,
-        auto_web_search=body.auto_web_search,
+        web_search=(
+            body.web_search if body.web_search is not None else body.provider == "ollama"
+        ),
         auto_save=True,
     )
     history = list(session.messages)

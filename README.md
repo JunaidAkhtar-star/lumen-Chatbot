@@ -5,8 +5,9 @@ A full-featured, streaming terminal chatbot for Gemini or local Ollama models, b
 ## Features
 
 - **Real-time Streaming & Markdown Rendering**: Smooth live terminal streaming with syntax-highlighted code blocks, tables, lists, and clean formatting (`--raw` / `/raw` available for plain text).
+- **Current Local Date & Time**: Directly answers clock questions from the computer's local clock and includes its timezone.
 - **Live Web Search Grounding (Optional)**: Toggle Gemini's built-in Google Search tool (`/web on` / `--web`, requires search-grounding quota) to get up-to-date answers with clickable source citations.
-- **Local Ollama Models**: Run supported models through a local Ollama server. Current/latest questions automatically trigger a bounded web search; turn on Web search to search every prompt.
+- **Local Ollama Models**: Run supported models through a local Ollama server. Web search is on by default for Ollama so answers can use live sources; turn it off for model-only replies.
 - **Adjustable Reasoning (`ThinkingConfig`)**: Control thinking budget (`/think off|low|medium|high|auto`) and optionally inspect Gemini's reasoning trace (`/thoughts on`).
 - **Model Switching**: Switch between `flash`, `pro`, `flash-lite`, or any live model from `/models` mid-conversation without losing context.
 - **Multimodal & Local File Attachments**: Attach code, logs, Markdown, CSV, JSON, PDFs, images, or audio via `/attach <path>`, `@path/to/file` inline in any message, or `-f <path>` from CLI. Ollama supports text and image attachments; Gemini supports the additional formats.
@@ -49,13 +50,13 @@ Install and start [Ollama](https://ollama.com/download), then pull a model:
 ollama pull llama3.2
 ```
 
-Run Lumen with the local model and web search. Choose an Ollama model that supports tool calling for search:
+Run Lumen with the local model and web search:
 
 ```powershell
 python main.py --provider ollama --model llama3.2
 ```
 
-Local Ollama does not require an API key. Current/latest questions trigger web search automatically; the web search toggle forces search for every prompt. Search results are shown as source citations. Ordinary prompts skip network search for faster replies. Use `--no-web` to disable search in the terminal or `/web on|off` during an interactive session. For faster CPU inference, try a smaller model such as `llama3.2:1b`; speed still depends on your computer, and the first response can take longer while the model loads. Lumen keeps the local model warm for ten minutes between turns.
+Local Ollama does not require an API key. Web search is enabled by default for every Ollama prompt, and results appear as citations. To use the dedicated Tavily search API, get a key from [Tavily](https://tavily.com/) and add `TAVILY_API_KEY=...` to `.env`; without it, Lumen falls back to no-key DDGS search. Your search query is sent to whichever search service is active. Turn search off with `--no-web` or `/web off` for model-only replies. Tavily requests have a five-second timeout. For faster CPU inference, install and select a smaller model such as `llama3.2:1b`; speed still depends on your computer, and the first response can take longer while the model loads. Lumen limits context and output size and keeps the model warm for ten minutes between turns.
 
 ## CLI Usage
 

@@ -149,7 +149,6 @@ def handle_command(
             ui.error("Usage: /web [on|off]")
             return CommandResult()
         config.web_search = new_val
-        config.auto_web_search = new_val
         state = "ON (web search enabled)" if new_val else "OFF"
         ui.success(f"Web search is now {state}.")
         return CommandResult()

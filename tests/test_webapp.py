@@ -20,7 +20,11 @@ from gemini_chat.web_app import (
 
 
 class FakeProvider:
+    def __init__(self) -> None:
+        self.config = None
+
     def stream_turn(self, **kwargs: object):
+        self.config = kwargs["config"]
         yield StreamEvent(kind="status", delta="Starting local model…")
         yield StreamEvent(kind="text", delta="Hello from web.")
         yield StreamEvent(
@@ -34,6 +38,26 @@ class FakeProvider:
 
 
 class TestWebApp(unittest.TestCase):
+    def test_ollama_defaults_to_web_search(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sessions_dir = Path(tmp)
+            session = ChatSession("ollama-default-search", sessions_dir=sessions_dir)
+            session.save()
+            provider = FakeProvider()
+            body = ChatRequest(
+                session="ollama-default-search",
+                prompt="What is happening today?",
+                provider="ollama",
+            )
+            with (
+                patch("gemini_chat.web_app.SESSIONS_DIR", sessions_dir),
+                patch("gemini_chat.web_app._client", return_value=provider),
+            ):
+                response = chat(body)
+                asyncio.run(self._collect(response.body_iterator))
+
+            self.assertTrue(provider.config and provider.config.web_search)
+
     def test_delete_session_returns_empty_204_response(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sessions_dir = Path(tmp)

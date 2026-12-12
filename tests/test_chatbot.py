@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -14,8 +16,9 @@ from gemini_chat.attachments import load_attachment
 from gemini_chat.client import GeminiAPIError, GeminiChatClient, StreamResult, format_api_error
 from gemini_chat.commands import extract_inline_attachments, handle_command
 from gemini_chat.config import ChatConfig
-from gemini_chat.ollama_client import OllamaChatClient
+from gemini_chat.ollama_client import OllamaChatClient, search_web
 from gemini_chat.session import ChatMessage, ChatSession, SourceCitation, TokenUsage
+from gemini_chat.time_utils import current_datetime_answer, is_current_time_query
 from gemini_chat.ui import TerminalUI
 
 
@@ -309,7 +312,72 @@ class TestTerminalUI(unittest.TestCase):
 
 
 class TestOllamaClient(unittest.TestCase):
-    def test_current_question_searches_before_single_generation(self) -> None:
+    def test_current_time_queries_use_local_clock_without_model_or_search(self) -> None:
+        fake = MagicMock()
+        client = OllamaChatClient(
+            model="llama3.2",
+            client_factory=lambda _: fake,
+            search_fn=MagicMock(side_effect=AssertionError("search should not run")),
+        )
+
+        events = list(
+            client.stream_turn(
+                prompt="What is the current date and time?",
+                history_messages=[],
+                config=ChatConfig(provider="ollama", model="llama3.2", web_search=True),
+            )
+        )
+
+        self.assertIn("Current local date and time:", events[-1].result.text)  # type: ignore[union-attr]
+        fake.chat.assert_not_called()
+
+        gemini = GeminiChatClient.__new__(GeminiChatClient)
+        gemini_events = list(
+            gemini.stream_turn(
+                prompt="What time is it now?",
+                history_messages=[],
+                config=ChatConfig(),
+            )
+        )
+        self.assertIn(
+            "Current local date and time:",
+            gemini_events[-1].result.text,  # type: ignore[union-attr]
+        )
+
+    def test_clock_query_detection_and_timezone_formatting(self) -> None:
+        self.assertTrue(is_current_time_query("What time is it now?"))
+        self.assertTrue(is_current_time_query("What's today's date?"))
+        self.assertFalse(is_current_time_query("What time is it in Tokyo?"))
+        answer = current_datetime_answer(
+            datetime(2026, 12, 12, 11, 20, 54, tzinfo=timezone.utc)
+        )
+        self.assertIn("Saturday, December 12, 2026 at 11:20:54 AM UTC", answer)
+
+    def test_tavily_search_is_used_when_api_key_is_configured(self) -> None:
+        payload = {
+            "results": [
+                {
+                    "title": "Live result",
+                    "url": "https://example.com/live",
+                    "content": "Current source details",
+                }
+            ]
+        }
+        with (
+            patch.dict(os.environ, {"TAVILY_API_KEY": "test-key"}),
+            patch("gemini_chat.ollama_client.urlopen") as open_url,
+        ):
+            open_url.return_value.__enter__.return_value.read.return_value = json.dumps(
+                payload
+            ).encode("utf-8")
+            results = search_web("latest science news")
+
+        request = open_url.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.tavily.com/search")
+        self.assertEqual(json.loads(request.data)["api_key"], "test-key")
+        self.assertEqual(results[0]["snippet"], "Current source details")
+
+    def test_web_search_grounds_arbitrary_prompt_before_single_generation(self) -> None:
         class FakeOllama:
             def __init__(self) -> None:
                 self.calls: list[dict[str, object]] = []
@@ -344,8 +412,8 @@ class TestOllamaClient(unittest.TestCase):
             client_factory=lambda _: fake,
             search_fn=fake_search,
         )
-        cfg = ChatConfig(provider="ollama", model="llama3.2", web_search=False)
-        prompt = "What is the latest news today?"
+        cfg = ChatConfig(provider="ollama", model="llama3.2", web_search=True)
+        prompt = "Explain how photosynthesis works"
 
         events = list(client.stream_turn(prompt=prompt, history_messages=[], config=cfg))
 
@@ -386,7 +454,7 @@ class TestOllamaClient(unittest.TestCase):
         self.assertEqual(len(fake.calls), 1)
         self.assertEqual(fake.calls[0]["keep_alive"], "10m")
 
-    def test_current_question_reports_search_failure_instead_of_guessing(self) -> None:
+    def test_web_search_failure_is_reported_instead_of_guessing(self) -> None:
         class FakeOllama:
             def __init__(self) -> None:
                 self.called = False
@@ -401,12 +469,12 @@ class TestOllamaClient(unittest.TestCase):
             client_factory=lambda _: fake,
             search_fn=lambda query: [],
         )
-        config = ChatConfig(provider="ollama", model="llama3.2", web_search=False)
+        config = ChatConfig(provider="ollama", model="llama3.2", web_search=True)
 
-        with self.assertRaisesRegex(Exception, "Web search returned no results"):
+        with self.assertRaisesRegex(Exception, "Live web search returned no results"):
             list(
                 client.stream_turn(
-                    prompt="What is the latest news today?",
+                    prompt="Explain how photosynthesis works",
                     history_messages=[],
                     config=config,
                 )
@@ -432,8 +500,8 @@ class TestOllamaClient(unittest.TestCase):
 
         list(client.stream_turn(prompt="Continue", history_messages=history, config=config))
 
-        self.assertEqual(len(fake.messages), 14)  # system + 12 history + latest user
-        self.assertEqual(fake.messages[1]["content"], "message 8")
+        self.assertEqual(len(fake.messages), 10)  # system + 8 history + latest user
+        self.assertEqual(fake.messages[1]["content"], "message 12")
 
 
 if __name__ == "__main__":

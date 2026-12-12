@@ -12,6 +12,11 @@ from dotenv import load_dotenv, set_key
 from .attachments import AttachmentItem
 from .config import ENV_FILE, THINKING_LEVELS, ChatConfig
 from .session import ChatMessage, SourceCitation, TokenUsage
+from .time_utils import (
+    current_datetime_answer,
+    current_datetime_instruction,
+    is_current_time_query,
+)
 
 
 @dataclass
@@ -218,7 +223,7 @@ class GeminiChatClient:
         """Construct a google.genai.types.GenerateContentConfig from ChatConfig."""
         types = self._types()
         kwargs: dict[str, Any] = {
-            "system_instruction": config.system_instruction,
+            "system_instruction": config.system_instruction + current_datetime_instruction(),
             "temperature": config.temperature,
         }
 
@@ -294,6 +299,12 @@ class GeminiChatClient:
         should_cancel: Callable[[], bool] | None = None,
     ) -> Iterator[StreamEvent]:
         """Stream a chat turn, yielding incremental events and a final StreamResult."""
+        if not attachments and is_current_time_query(prompt):
+            answer = current_datetime_answer()
+            yield StreamEvent(kind="text", delta=answer)
+            yield StreamEvent(kind="done", result=StreamResult(text=answer))
+            return
+
         history = self.build_history(history_messages)
         user_parts = self.build_user_parts(prompt, attachments)
 
